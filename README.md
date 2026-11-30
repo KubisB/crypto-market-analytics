@@ -2,7 +2,7 @@
 
 A web application that fetches daily BNB/USDT market data from the public Binance API, runs statistical analysis on it and presents the results as charts and summaries, using bitcoin (BTC/USDT) as the market benchmark. Built as part of the **Group Practical Project** (_Grupowy projekt praktyczny_) course.
 
-> **Status:** early stage — requirements and analysis methods are documented; the application skeleton (backend, frontend, tests) is in place, features are not implemented yet.
+> **Status:** in development. The backend downloads, validates and stores the daily candles and serves them through the API; the frontend shows the BNB/USDT dashboard (price chart, descriptive statistics, volatility, drawdown, return distribution, correlation and beta against BTC). Not implemented yet: event study and volume analysis, E2E tests.
 > Items marked **[TBD]** have not been decided by the team yet. Items marked _(planned)_ do not exist in the repository yet.
 
 ---
@@ -60,6 +60,7 @@ The project is carried out at the request of the course supervisor and is the ba
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------ | --------- |
 | Backend                        | C# / ASP.NET Core Web API (controllers, OpenAPI) on .NET 10 LTS (`net10.0`)                                  | Decided   |
 | Frontend                       | Vue 3 + TypeScript, Vite; ESLint, Oxlint and Prettier                                                        | Decided   |
+| Charts                         | Lightweight Charts (price and volume), Chart.js via vue-chartjs (other charts)                               | Decided   |
 | Data source                    | Binance public REST API (`https://data-api.binance.vision`, `GET /api/v3/klines`), daily candles, no API key | Decided   |
 | Data storage                   | SQLite via Entity Framework Core 10 (migrations), file in `data-base/`                                       | Decided   |
 | Backend tests                  | xUnit, integration tests with `WebApplicationFactory`                                                        | Decided   |
@@ -70,7 +71,18 @@ The project is carried out at the request of the course supervisor and is the ba
 
 ## 5. Architecture overview
 
-Daily candles for `BNBUSDT` and `BTCUSDT` are downloaded from the public Binance API once a day, after the daily candle closes at midnight UTC. Only closed candles are kept; they are validated and stored locally, so the application can still show the last saved data when the API is unavailable. Returns and statistics are calculated from the stored data and presented in the Vue.js interface as charts and tables. Results are cross-checked against reference calculations in Python. Where the calculations run (backend or frontend) **[TBD]**; a diagram will be added later.
+Daily candles for `BNBUSDT` and `BTCUSDT` are downloaded from the public Binance API once a day, after the daily candle closes at midnight UTC. Only closed candles are kept; they are validated and stored locally, so the application can still show the last saved data when the API is unavailable. The backend serves the stored candles and the data status; it never calls Binance while handling a request.
+
+The frontend reads the analysis period from `/api/data-status`, downloads the candles of both pairs for the selected period from `/api/candles` (with 200 extra days before the start for the moving averages) and currently calculates returns and statistics in the browser (`src/frontend/src/stats/`). The dashboard shows:
+
+- a short description of BNB and the period selector,
+- a candlestick or line chart of BNB/USDT with volume and SMA 20, 50 and 200,
+- a table of descriptive statistics of daily returns, including the largest drawdown,
+- 30-day rolling volatility (annualised), drawdown from the peak and a histogram of daily log returns with a normal curve,
+- the comparison with bitcoin: correlation, beta, R² and rolling correlation,
+- the date of the last stored data in the footer.
+
+Results are cross-checked against reference calculations in Python. A diagram will be added later.
 
 Details and technical decisions will be kept in `docs/architecture/` _(planned)_.
 
@@ -95,6 +107,12 @@ crypto-market-analytics/
 │   ├── backend/
 │   │   └── CryptoMarketAnalytics.Api/     # ASP.NET Core Web API (.NET 10)
 │   └── frontend/                          # Vue 3 + TypeScript + Vite application
+│       └── src/
+│           ├── api/                       # calls to the backend API (/api/candles, /api/data-status)
+│           ├── components/                # dashboard sections: charts, statistics table, period selector, footer
+│           ├── composables/               # loading the candles of both pairs for the selected period
+│           ├── data/                      # list of Binance-related events (for the event study)
+│           └── stats/                     # returns, statistics, volatility, drawdown, correlation, formatting
 ├── tests/
 │   ├── backend/
 │   │   └── CryptoMarketAnalytics.Api.Tests/  # xUnit unit and integration tests
@@ -130,13 +148,11 @@ All tests live in `tests/`, separate from the application code. The frontend too
 git clone https://github.com/KubisB/crypto-market-analytics.git
 cd crypto-market-analytics
 
-# 2. Backend: trust the development HTTPS certificate (once per machine), build, test and run
-#    (https://localhost:7134, also http://localhost:5299)
-dotnet dev-certs https --trust
+# 2. Backend: build, test and run over HTTP (http://localhost:5299), the address the frontend uses
 dotnet tool restore
 dotnet build
 dotnet test
-dotnet run --project src/backend/CryptoMarketAnalytics.Api
+dotnet run --project src/backend/CryptoMarketAnalytics.Api --launch-profile http
 
 # 3. Frontend (in a second terminal): install and run the dev server (http://localhost:5173)
 cd src/frontend
@@ -144,9 +160,9 @@ npm install
 npm run dev
 ```
 
-Check that the backend is running: `GET https://localhost:7134/api/health` returns `Healthy`. In development the Vite dev server forwards every `/api/*` request to the backend over HTTPS, so the frontend calls the API with relative URLs (e.g. `fetch('/api/health')`).
+Open `http://localhost:5173` for the dashboard. In development the Vite dev server forwards every `/api/*` request to the backend at `http://localhost:5299`, so the frontend calls the API with relative URLs (e.g. `fetch('/api/candles?...')`). Check that the backend is running: `GET http://localhost:5299/api/health` returns `Healthy`.
 
-`dotnet dev-certs https --trust` works on Windows and macOS; on Linux see [trusting the certificate on Linux](https://learn.microsoft.com/aspnet/core/security/enforcing-ssl#trust-https-certificate-on-linux). Without a trusted certificate the backend can still be run over HTTP with `--launch-profile http`.
+Without `--launch-profile http` the backend starts with the `https` profile (`https://localhost:7134` and `http://localhost:5299`) and redirects HTTP requests to HTTPS, so requests forwarded by the frontend dev server end up on a different origin and the browser blocks them. The `https` profile is useful for the backend alone (e.g. Scalar); it needs the development certificate to be trusted once per machine with `dotnet dev-certs https --trust` (Windows and macOS; on Linux see [trusting the certificate on Linux](https://learn.microsoft.com/aspnet/core/security/enforcing-ssl#trust-https-certificate-on-linux)).
 
 On the first start the backend creates the SQLite database `data-base/market.db` and downloads the whole history from Binance (about 1600 candles per pair, a few seconds). Until then `/api/candles` answers `503` with the code `data-not-available`. Afterwards the data is refreshed in the background once a day after midnight UTC. To start from scratch, stop the backend and delete `data-base/`.
 
@@ -160,10 +176,10 @@ On the first start the backend creates the SQLite database `data-base/market.db`
 
 Errors are returned as problem details (`application/problem+json`) with a stable `code` field for the frontend: `invalid-parameter`, `unsupported-symbol`, `invalid-date-range`, `date-before-earliest`, `date-not-closed` (400) and `data-not-available` (503).
 
-The API is described with OpenAPI, generated from the code and its XML comments. In the Development environment:
+The API is described with OpenAPI, generated from the code and its XML comments. In the Development environment (on `http://localhost:5299` or `https://localhost:7134`, depending on the profile):
 
-- `https://localhost:7134/scalar` — interactive API reference (Scalar): endpoints, parameters, response schemas and a "try it" client,
-- `https://localhost:7134/openapi/v1.json` — the OpenAPI document itself.
+- `/scalar` — interactive API reference (Scalar): endpoints, parameters, response schemas and a "try it" client,
+- `/openapi/v1.json` — the OpenAPI document itself.
 
 Example requests are also in `src/backend/CryptoMarketAnalytics.Api/CryptoMarketAnalytics.Api.http` (VS Code REST Client, Visual Studio, Rider).
 
