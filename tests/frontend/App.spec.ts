@@ -4,7 +4,7 @@ import App from '@/App.vue'
 import * as dataStatusApi from '@/api/dataStatus'
 
 vi.mock('@/api/dataStatus', () => ({
-  fetchDataStatus: vi.fn(),
+  fetchDataStatus: vi.fn<typeof dataStatusApi.fetchDataStatus>(),
 }))
 
 describe('App', () => {
