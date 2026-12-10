@@ -17,13 +17,11 @@ export function computeDrawdownSeries(candles: DailyCandle[]): DrawdownPoint[] {
   if (candles.length < 2) return []
 
   let peak = candles[0].close
-  let peakDate = candles[0].date
   const series: DrawdownPoint[] = []
 
   for (const c of candles) {
     if (c.close >= peak) {
       peak = c.close
-      peakDate = c.date
     }
     series.push({
       date: c.date,
